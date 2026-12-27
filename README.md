@@ -1,6 +1,11 @@
 # ClariAsk backend
 
-FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
+## Existing ClariAsk workspace
+
+Use `./start-dev.command` from the parent workspace when the app is stopped. Both services use the existing local PostgreSQL 18 database `clariask_local` on port 5432. Keep the configured environment files. Skip the standalone Docker and credential setup below on this Mac.
+
+## Standalone setup
+
 FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
 
 Run `docker compose up --build` to start the API and PostgreSQL. Open [FastAPI docs](http://localhost:8000/docs). The database credentials in compose.yaml are for local development only.

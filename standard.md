@@ -32,7 +32,7 @@ Create a Python virtual environment and install `requirements.txt`. Check migrat
 - Create tenants pending activation. Capture organization details, owner and limits, then review. Require a matching authenticated identity and a valid single-use invitation to activate ownership. Store only the token digest. Expire invitations after 72 hours and revoke previous links on replacement.
 - Confirm suspension, activation, invitation replacement and archival. Treat archived tenants as read-only. Test duplicate slugs, unauthorized access, wrong recipients, replay, suspension, reactivation and archival.
 - Use live metrics and honest empty states. Use AG Grid Community for record lists, accessible controls, clear validation and responsive layouts. Keep unsupported modules out of navigation.
-- Use the Railway Development tunnel on 127.0.0.1 port 55439 for local development. Run destructive or fixture-based tests only on a disposable database. Never apply local test migrations to production.
+- Work locally with Docker PostgreSQL 18 on 127.0.0.1:5432 (clariask_local). Keep database migrations, testing and app traffic local. Do not start Railway tunnels or deploy to hosted environments unless explicitly requested. Run destructive or fixture-based tests only on a disposable database. Never apply local test migrations to production.
 - Apply Alembic migrations first, then run Better Auth migrations with search path auth,core. Better Auth manages identities and sessions. Alembic owns platform roles, organizations, memberships, onboarding records and audit history.
 - Require MFA and verify production authorization, transport, database roles and tenant isolation before a production release. Manual development invitation links are not an email delivery service.
 
