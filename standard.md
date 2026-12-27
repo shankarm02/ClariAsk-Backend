@@ -35,3 +35,12 @@ Create a Python virtual environment and install `requirements.txt`. Check migrat
 - Use the Railway Development tunnel on 127.0.0.1 port 55439 for local development. Run destructive or fixture-based tests only on a disposable database. Never apply local test migrations to production.
 - Apply Alembic migrations first, then run Better Auth migrations with search path auth,core. Better Auth manages identities and sessions. Alembic owns platform roles, organizations, memberships, onboarding records and audit history.
 - Require MFA and verify production authorization, transport, database roles and tenant isolation before a production release. Manual development invitation links are not an email delivery service.
+
+## Phase 2 · Tenant workspaces
+
+- Keep a single Better Auth login. Send platform admins to the administration portal. For tenant identities, select the only active membership or show the workspace chooser. Distinguish pending membership from suspended or archived access.
+- Treat workspace IDs in links as selection hints. For every tenant API request, authenticate the user and check active membership and permissions in FastAPI. Use the restricted PostgreSQL role and transaction-local workspace and actor settings for tenant queries. Add a scoped RLS policy and explicit grants when adding tenant-owned tables.
+- Serialize roster and seat changes with the workspace profile lock. Count unexpired invitations toward seat limits. A team invitation cannot grant ownership or create a platform administrator.
+- Owners manage admin roles and can explicitly transfer ownership to a current teammate. Admins can invite or remove ordinary members only. Members can edit their own settings. Personal preferences are private to the member and workspace. Display names belong to the shared identity.
+- Test crossed workspace IDs, role revocation, RLS cleanup after transactions, invitation conflicts, ownership transfer and suspended access on isolated PostgreSQL. Do not use customer identities for browser tests.
+- Keep SMTP credentials on the server. Provide recovery and verification only when configured. Never include a token in application logs or analytics. Mailbox synchronization and briefing delivery are separate features.

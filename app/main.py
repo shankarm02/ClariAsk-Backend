@@ -4,9 +4,11 @@ from fastapi.responses import JSONResponse
 
 from app.admin import router
 from app.config import AUTH_ORIGIN
+from app.workspace import router as workspace_router
 
 app = FastAPI(title="ClariAsk")
 app.include_router(router, prefix="/api/v1")
+app.include_router(workspace_router, prefix="/api/v1")
 
 
 @app.middleware("http")

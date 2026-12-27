@@ -47,16 +47,18 @@ Admin = Annotated[Identity, Depends(require_admin)]
 @router.get("/me")
 async def me(user: User, db: DB):
     memberships = await db.execute(
-        text("""SELECT o.name,o.id,m.role FROM core.member m
+        text("""SELECT o.name,o.id,m.role,p.status FROM core.member m
         JOIN core.organization o ON m."organizationId"=o.id
         JOIN core.organization_profile p ON p.organization_id=o.id
-        WHERE m."userId"=:uid AND p.status='active' ORDER BY o.name"""),
+        WHERE m."userId"=:uid ORDER BY o.name"""),
         {"uid": user.id},
     )
+    access = memberships.mappings().all()
     return {
         **user.model_dump(),
         "admin": await is_admin(db, user),
-        "workspaces": memberships.mappings().all(),
+        "workspaces": [w for w in access if w["status"] == "active"],
+        "restricted": any(w["status"] in ("suspended", "archived") for w in access),
     }
 
 
@@ -136,11 +138,15 @@ async def dashboard(user: Admin, db: DB):
 
 TENANTS = """
 SELECT o.id,o.name,o.slug,o."createdAt" AS created_at,p.*,l.max_users,l.max_mailboxes,
- i.name AS owner,i.email,i.phone,i.designation,i.expires_at,
+ coalesce(own.name,i.name) AS owner,coalesce(own.email,i.email) AS email,
+ CASE WHEN own.email IS NULL OR own.email=i.email THEN coalesce(i.phone,'') ELSE '' END AS phone,
+ CASE WHEN own.email IS NULL OR own.email=i.email THEN coalesce(i.designation,'') ELSE '' END AS designation,i.expires_at,
  (SELECT count(*) FROM core.member WHERE "organizationId"=o.id) AS users
  FROM core.organization o JOIN core.organization_profile p ON p.organization_id=o.id
  JOIN core.organization_limits l USING(organization_id)
- LEFT JOIN LATERAL (SELECT * FROM core.invitation WHERE organization_id=o.id AND revoked_at IS NULL
+ LEFT JOIN LATERAL (SELECT u.name,u.email FROM core.member m JOIN auth."user" u ON u.id=m."userId"
+ WHERE m."organizationId"=o.id AND m.role='owner' ORDER BY m.id LIMIT 1) own ON true
+ LEFT JOIN LATERAL (SELECT * FROM core.invitation WHERE organization_id=o.id AND role='owner' AND revoked_at IS NULL
  ORDER BY created_at DESC LIMIT 1) i ON true
 """
 
@@ -156,7 +162,7 @@ async def tenants(
     return await rows(
         db,
         TENANTS
-        + """ WHERE concat_ws(' ',o.name,o.slug,i.email,p.status) ILIKE :q
+        + """ WHERE concat_ws(' ',o.name,o.slug,coalesce(own.email,i.email),p.status) ILIKE :q
         ORDER BY o."createdAt" DESC,o.id LIMIT :limit OFFSET :offset""",
         q=f"%{q}%",
         limit=limit,
@@ -211,9 +217,9 @@ async def invite(db, params):
     token = secrets.token_urlsafe(32)
     await db.execute(
         text("""INSERT INTO core.invitation
-        (organization_id,email,name,phone,designation,created_by,token_digest)
-        VALUES (:oid,lower(:email),:owner,:phone,:designation,:uid,:digest)"""),
-        {**params, "digest": digest(token)},
+        (organization_id,email,name,phone,designation,created_by,token_digest,role)
+        VALUES (:oid,lower(:email),:owner,:phone,:designation,:uid,:digest,:role)"""),
+        {"role": "owner", **params, "digest": digest(token)},
     )
     return {"id": params["oid"], "token": token}
 
@@ -265,9 +271,14 @@ async def edit(oid: str, data: Details, user: Admin, db: DB):
     await lock(db, oid)
     p = dict(**data.model_dump(), oid=oid)
     if data.max_users < await db.scalar(
-        text('SELECT count(*) FROM core.member WHERE "organizationId"=:oid'), p
+        text("""SELECT (SELECT count(*) FROM core.member WHERE "organizationId"=:oid)
+        + (SELECT count(*) FROM core.invitation WHERE organization_id=:oid AND accepted_at IS NULL
+           AND revoked_at IS NULL AND expires_at>now())"""),
+        p,
     ):
-        raise HTTPException(409, "Limit cannot be lower than current membership.")
+        raise HTTPException(
+            409, "Limit cannot be lower than occupied and reserved seats."
+        )
     await db.execute(text("UPDATE core.organization SET name=:name WHERE id=:oid"), p)
     await db.execute(
         text("""UPDATE core.organization_profile SET country_code=:country_code,timezone=:timezone,
@@ -304,6 +315,12 @@ async def change(
         raise HTTPException(409, "Refresh the tenant to see available actions.")
     p = {"oid": oid, "uid": user.id}
     await audit(db, user.id, oid, "tenant." + action)
+    if status != "pending" and action == "archive":
+        await db.execute(
+            text("""UPDATE core.invitation SET revoked_at=now()
+            WHERE organization_id=:oid AND accepted_at IS NULL AND revoked_at IS NULL"""),
+            p,
+        )
     if status == "pending":
         previous = (
             (
@@ -335,11 +352,12 @@ class Token(BaseModel):
 async def lookup(db, token):
     data = await rows(
         db,
-        """SELECT i.organization_id,i.email,i.name,o.name AS tenant FROM core.invitation i
+        """SELECT i.organization_id,i.email,i.name,i.role,o.name AS tenant FROM core.invitation i
         JOIN core.organization o ON o.id=i.organization_id
         JOIN core.organization_profile p ON p.organization_id=o.id
         WHERE i.token_digest=:digest AND i.expires_at>clock_timestamp() AND i.revoked_at IS NULL
-        AND i.accepted_at IS NULL AND p.status='pending'""",
+        AND i.accepted_at IS NULL AND ((i.role='owner' AND p.status='pending') OR
+        (i.role IN ('member','admin') AND p.status='active'))""",
         digest=digest(token),
     )
     if not data:
@@ -359,7 +377,13 @@ async def accept(data: Token, user: User, db: DB):
         raise HTTPException(403, "Sign in with the invited email.")
     oid = info["organization_id"]
     await lock(db, oid)
-    await lookup(db, data.token)
+    info = await lookup(db, data.token)
+    if not await db.scalar(
+        text("""SELECT max_users > (SELECT count(*) FROM core.member WHERE "organizationId"=:oid)
+           FROM core.organization_limits WHERE organization_id=:oid"""),
+        {"oid": oid},
+    ):
+        raise HTTPException(409, "Workspace has no available seats.")
     p = {"oid": oid, "uid": user.id, "id": str(uuid4()), "digest": digest(data.token)}
     await db.execute(
         text(
@@ -367,17 +391,19 @@ async def accept(data: Token, user: User, db: DB):
         ),
         p,
     )
-    await db.execute(
+    added = await db.scalar(
         text(
-            """INSERT INTO core.member(id,"organizationId","userId",role) VALUES (:id,:oid,:uid,'owner')"""
+            """INSERT INTO core.member(id,"organizationId","userId",role) VALUES (:id,:oid,:uid,:role) ON CONFLICT DO NOTHING RETURNING id"""
         ),
-        p,
+        {**p, "role": info["role"]},
     )
-    await db.execute(
-        text(
-            """UPDATE core.organization_profile SET status='active',updated_at=now() WHERE organization_id=:oid"""
-        ),
-        p,
-    )
+    if not added:
+        raise HTTPException(409, "Already a member of this workspace.")
+    if info["role"] == "owner":
+        await db.execute(
+            text("""UPDATE core.organization_profile SET status='active',updated_at=now()
+          WHERE organization_id=:oid"""),
+            p,
+        )
     await audit(db, user.id, oid, "invitation.accepted")
     return {"id": oid}
