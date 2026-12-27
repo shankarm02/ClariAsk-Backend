@@ -1,6 +1,7 @@
 # ClariAsk backend
 
 FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
+FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
 
 Run `docker compose up --build` to start the API and PostgreSQL. Open [FastAPI docs](http://localhost:8000/docs). The database credentials in compose.yaml are for local development only.
 
