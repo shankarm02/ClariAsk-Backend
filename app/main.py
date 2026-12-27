@@ -1,8 +1,8 @@
-import os
-
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel
+
+from app.config import AUTH_ORIGIN
 
 app = FastAPI(title="ClariAsk")
 
@@ -14,14 +14,13 @@ class Identity(BaseModel):
 
 
 async def current_user(request: Request) -> Identity:
-    origin = os.getenv("AUTH_ORIGIN", "http://localhost:3000").rstrip("/")
     cookie = request.headers.get("cookie")
     if not cookie:
         raise HTTPException(401, "Sign in required")
     try:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
             result = await client.get(
-                f"{origin}/api/auth/get-session",
+                f"{AUTH_ORIGIN}/api/auth/get-session",
                 headers={"cookie": cookie},
                 params={"disableRefresh": "true"},
             )
