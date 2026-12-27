@@ -18,6 +18,7 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg://clariask:localdev@db:5432/clariask
+      AUTH_ORIGIN: ${AUTH_ORIGIN:-http://host.docker.internal:3000}
     depends_on:
       db:
         condition: service_healthy
