@@ -1,6 +1,7 @@
 # ClariAsk backend
 
 FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
+FastAPI, SQLAlchemy, Alembic and PostgreSQL. GET /api/v1/me returns the authenticated identity. The [frontend](https://github.com/shankarm02/ClariAsk-Frontend) runs separately.
 
 Run `docker compose up --build` to start the API and PostgreSQL. Open [FastAPI docs](http://localhost:8000/docs). The database credentials in compose.yaml are for local development only.
 
@@ -24,3 +25,9 @@ Set AUTH_ORIGIN to the trusted Better Auth service (default http://localhost:300
 Run the integration test against a disposable local account with both services running. Set TEST_EMAIL and TEST_PASSWORD in the shell and run python -m unittest test_login. BETTER_AUTH_URL selects the web origin.
 
 Merge feature branches into development for testing, then promote to production. Use separate DATABASE_URL and AUTH_ORIGIN values per environment. Keep local Compose credentials out of deployments.
+
+## Platform bootstrap
+
+Use the same development database in backend/.env and frontend/.env.local. From the backend, run `alembic upgrade head` in the virtual environment. Next run `npm run auth -- migrate` in the frontend and provision a Better Auth identity using the frontend README. Verify that this identity belongs to the intended administrator. Finally run `python -m app.bootstrap <email>` from the backend. This command refuses a second admin once bootstrapped.
+
+Run the opt-in lifecycle test with `DISPOSABLE_ADMIN_TEST=1`, `BETTER_AUTH_URL`, `TEST_EMAIL` and `TEST_PASSWORD` set against a disposable stack with its own admin. Run `python -m unittest -v test_admin`. The test creates permanent test fixtures. Separate rapid authentication tests to respect Better Auth sign-in limits.

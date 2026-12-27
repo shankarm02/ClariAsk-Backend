@@ -1,44 +1,28 @@
-import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+from app.admin import router
 from app.config import AUTH_ORIGIN
 
 app = FastAPI(title="ClariAsk")
+app.include_router(router, prefix="/api/v1")
 
 
-class Identity(BaseModel):
-    id: str
-    email: str
-    name: str
-
-
-async def current_user(request: Request) -> Identity:
-    cookie = request.headers.get("cookie")
-    if not cookie:
-        raise HTTPException(401, "Sign in required")
-    try:
-        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            result = await client.get(
-                f"{AUTH_ORIGIN}/api/auth/get-session",
-                headers={"cookie": cookie},
-                params={"disableRefresh": "true"},
-            )
-        if result.status_code in (401, 403):
-            raise HTTPException(401, "Sign in required")
-        result.raise_for_status()
-        data = result.json()
-        if not data or not data.get("session"):
-            raise HTTPException(401, "Sign in required")
-        user = Identity.model_validate(data["user"])
-        if data["session"]["userId"] != user.id:
-            raise HTTPException(401, "Invalid session")
-        return user
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise HTTPException(503, "Authentication unavailable") from exc
-
-
-@app.get("/api/v1/me")
-async def me(response: Response, user: Identity = Depends(current_user)) -> Identity:
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and (
+        request.headers.get("origin") != AUTH_ORIGIN
+        or request.headers.get("content-type", "").split(";")[0] != "application/json"
+    ):
+        return JSONResponse({"detail": "Invalid request origin or format"}, 403)
+    response = await call_next(request)
     response.headers["Cache-Control"] = "private, no-store"
-    return user
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    # Do not echo invitation tokens or personal data in validation errors.
+    fields = ", ".join(str(e["loc"][-1]) for e in exc.errors())
+    return JSONResponse({"detail": f"Please check {fields}."}, 422)
